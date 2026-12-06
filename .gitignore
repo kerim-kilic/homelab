@@ -1,0 +1,32 @@
+# --- Secrets: never commit ---
+.env
+*.env
+!*.env.example
+*.vault.yml
+.vault_pass*
+*.pem
+*.key
+id_*
+secrets/
+
+# --- Terraform ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+backend.hcl
+
+# --- Ansible ---
+ansible/inventory/hosts.yml
+*.retry
+__pycache__/
+*.pyc
+
+# --- Editors / OS / tooling ---
+.vscode/
+.idea/
+.DS_Store
+.claude/
+graphify-out/

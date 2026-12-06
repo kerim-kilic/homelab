@@ -1,0 +1,22 @@
+name: Checks
+
+# Lint and audit this repository's workflows and scan its history for secrets, using the shared workflows in
+# kerim-kilic/ci-workflows. No Proxmox credentials: nothing is planned, applied or deployed.
+# No path filters, so every check reports on every pull request and can be required on main.
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo:
+    uses: kerim-kilic/ci-workflows/.github/workflows/repo-checks.yml@256f30ea5135c80f0384face19abbb5dcebbfed7 # v1.2.0
+
+  secrets:
+    uses: kerim-kilic/ci-workflows/.github/workflows/secrets.yml@256f30ea5135c80f0384face19abbb5dcebbfed7 # v1.2.0

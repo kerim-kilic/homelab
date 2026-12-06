@@ -1,0 +1,15 @@
+# Weekly pull requests for new releases: the GitHub Actions and the ci-workflows release grouped into one.
+# Cooldown: a new release is only proposed once it is 7 days old, so a compromised release that is pulled quickly never
+# reaches this repository.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
