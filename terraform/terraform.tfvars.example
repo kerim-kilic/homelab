@@ -1,0 +1,26 @@
+# Copy to terraform.tfvars (git-ignored) and adjust.
+# The API token goes in an env var instead:  export TF_VAR_proxmox_api_token='terraform@pve!tf=xxxx'
+
+proxmox_endpoint = "https://pve.example.lan:8006/"
+node_name        = "pve"
+gateway          = "10.10.0.1"
+ssh_public_keys  = ["ssh-ed25519 AAAA... you@laptop"]
+
+# No LXC guests yet. Each entry looks like this (defaults: 1 vCPU, 1 GB RAM, 8 GB disk):
+#   name = {
+#     vmid = 120
+#     ip   = "10.10.0.20/24"
+#     tags = ["observability"]
+#   }
+containers = {}
+
+vms = {
+  greenbone = {
+    vmid    = 200
+    ip      = "10.10.0.100/24"
+    cores   = 4
+    memory  = 8192
+    disk_gb = 100 # 60 GB filled up during the first feed import
+    tags    = ["security"]
+  }
+}

@@ -1,4 +1,5 @@
-# Weekly pull requests for new releases: the GitHub Actions and the ci-workflows release grouped into one.
+# Weekly pull requests for new releases: the GitHub Actions and the ci-workflows release grouped into one, and the
+# Terraform provider lock file. The lint tools' versions are kept in kerim-kilic/ci-workflows, not here.
 # Cooldown: a new release is only proposed once it is 7 days old, so a compromised release that is pulled quickly never
 # reaches this repository.
 version: 2
@@ -13,3 +14,12 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  # Updates the bpg/proxmox provider in .terraform.lock.hcl, within the version constraint in providers.tf.
+  - package-ecosystem: "terraform"
+    directory: "/terraform"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

@@ -1,0 +1,11 @@
+---
+# Baseline for every guest: hardening + Docker.
+- name: Baseline all guests
+  hosts: all
+  become: true
+  roles:
+    - common
+    - docker
+
+- name: Deploy Greenbone
+  ansible.builtin.import_playbook: greenbone.yml
