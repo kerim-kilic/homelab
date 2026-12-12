@@ -1,0 +1,5 @@
+---
+# Collections the playbooks use: ansible-galaxy collection install -r ansible/requirements.yml
+collections:
+  - name: community.general
+  - name: community.docker

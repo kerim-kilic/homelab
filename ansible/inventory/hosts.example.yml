@@ -1,0 +1,10 @@
+# Copy to hosts.yml (git-ignored). Real IPs stay out of the public repo.
+all:
+  vars:
+    ansible_user: root
+  children:
+    security:
+      hosts:
+        greenbone:
+          ansible_host: 10.10.0.100
+          ansible_user: debian # VMs use the cloud-init user, not root

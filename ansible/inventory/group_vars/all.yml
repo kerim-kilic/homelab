@@ -1,0 +1,9 @@
+# Non-secret defaults shared by every host.
+# Secrets live in a secrets manager or an ansible-vault file (*.vault.yml, git-ignored).
+timezone: Europe/Amsterdam
+base_packages:
+  - curl
+  - ca-certificates
+  - htop
+  - unattended-upgrades
+services_dir: /opt/services

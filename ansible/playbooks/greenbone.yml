@@ -1,0 +1,80 @@
+---
+# Greenbone Community Edition (OpenVAS) on a VM, using Greenbone's official compose file.
+# The web UI stays bound to 127.0.0.1 on the VM; reach it through an SSH tunnel
+# (see services/greenbone/README.md).
+- name: Deploy Greenbone
+  hosts: greenbone
+  become: true
+  vars:
+    service: greenbone
+    greenbone_dir: "{{ services_dir }}/{{ service }}"
+    greenbone_compose_url: https://greenbone.github.io/docs/latest/_static/compose.yaml
+  tasks:
+    - name: Require an admin password
+      ansible.builtin.assert:
+        that: greenbone_admin_password is defined and greenbone_admin_password | length >= 16
+        fail_msg: >-
+          Set greenbone_admin_password (16+ characters) in a vault file or secrets manager.
+          Without it the web UI keeps the default admin/admin login.
+        quiet: true
+
+    - name: Create service directory
+      ansible.builtin.file:
+        path: "{{ greenbone_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the official compose file
+      ansible.builtin.get_url:
+        url: "{{ greenbone_compose_url }}"
+        dest: "{{ greenbone_dir }}/compose.yaml"
+        mode: "0644"
+        force: true
+
+    - name: Pull images and start Greenbone
+      community.docker.docker_compose_v2:
+        project_src: "{{ greenbone_dir }}"
+        state: present
+        pull: always
+
+    # gvmd is slow to come up on first start. Re-running sets the same password again,
+    # so this task is reported as unchanged.
+    - name: Set the admin password
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -f
+          - "{{ greenbone_dir }}/compose.yaml"
+          - exec
+          - -T
+          - -u
+          - gvmd
+          - gvmd
+          - gvmd
+          - --user=admin
+          - "--new-password={{ greenbone_admin_password }}"
+      register: greenbone_pw
+      until: greenbone_pw.rc == 0
+      retries: 30
+      delay: 20
+      changed_when: false
+      no_log: true
+
+    - name: Install cron (not in the Debian cloud image)
+      ansible.builtin.apt:
+        name: cron
+        state: present
+
+    # The braces send every step's output to the log, not only the last one's (a failed
+    # pull used to vanish into cron mail). The prune drops the replaced images, ~8 GB a week.
+    - name: Update feeds and images weekly (Saturday 02:00, before weekend scans)
+      ansible.builtin.cron:
+        name: greenbone feed update
+        weekday: "6"
+        hour: "2"
+        minute: "0"
+        job: >-
+          { date -u; cd {{ greenbone_dir }} && docker compose pull -q
+          && docker compose up -d --remove-orphans && docker image prune -f; }
+          >> /var/log/greenbone-update.log 2>&1
