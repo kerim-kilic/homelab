@@ -24,10 +24,43 @@ containers) and scans with raw sockets. The full comparison with other scanners 
 - Feeds (vulnerability tests, CVE and CERT data) ship as container images. A cron job pulls new ones
   every Saturday at 02:00, ahead of weekend scans, and removes the images they replace. Its output
   goes to `/var/log/greenbone-update.log` on the VM.
-- **Disk: 100 GB, not Greenbone's suggested 60 GB.** The feed database in Postgres alone reached
-  about 30 GB, the raw SCAP data another 12 GB and the images 13–16 GB, and a feed import briefly
-  needs extra room on top. At 60 GB the disk filled up, Postgres stopped, and the web UI only said
-  "GMP error during authentication".
+- **Disk: 100 GB, not Greenbone's suggested 60 GB.** In normal operation the disk holds about
+  55 GB: the feed database in Postgres about 27 GB, plus the raw SCAP data and the images. A SCAP
+  import briefly needs about 25 GB more, because gvmd builds the new SCAP data next to the old copy
+  before swapping them; during one import the disk peaked at 82 of 99 GB. At 60 GB the disk filled
+  up, Postgres stopped, and the web UI only said "GMP error during authentication".
+
+## Workaround: gvmd's 32-second scanner timeout
+**Symptoms.** The feed status page shows "Update in progress…" for days, and the gvmd log repeats
+`update_nvt_cache_osp: failed to get VTs` about every 45 seconds, while ospd-openvas logs
+`Error sending data to the client. [Errno 32] Broken pipe`. Meanwhile ospd-openvas grows until the
+kernel kills it for lack of memory, every few hours, and Postgres runs at full CPU. Scans keep running, but with old
+vulnerability tests.
+
+**Cause.** gvm-libs 23.16 (in the gvmd 26.44+ images) hard-codes a 32-second timeout on gvmd's
+connection to the scanner. Sending the full list of ~196,000 vulnerability tests takes minutes, so
+every sync fails, gvmd retries, and the scanner keeps working on the requests gvmd gave up on.
+Upstream: [greenbone/gvmd#3253](https://github.com/greenbone/gvmd/issues/3253) (open at the time
+of writing, no fix released).
+
+**Fix.** A small library, [`osp-timeout-shim/osp_timeout_shim.c`](osp-timeout-shim/osp_timeout_shim.c),
+is loaded into gvmd with `LD_PRELOAD` and calls gvm-libs' own `osp_set_connection_timeout()` at
+startup. That function exists, but gvmd never calls it. No Greenbone file is changed:
+- [`compose.override.yaml`](compose.override.yaml) mounts the library into gvmd and sets the
+  timeout (`OSP_TIMEOUT_SHIM_SECONDS`, 600 s). `docker compose` merges it in by itself, so the
+  weekly cron keeps it too.
+- The playbook compiles the library on the VM in a throwaway `gcc` container, only when the source
+  changes, then removes the compiler image again.
+
+**Check that it works.**
+```bash
+docker compose logs gvmd | grep osp_timeout_shim      # "OSP connection timeout set to 600 s"
+docker compose logs gvmd | grep -c "failed to get VTs" # should stop growing
+```
+
+**Remove it** once gvmd makes the timeout configurable (proposed: `GVMD_OSP_CONNECTION_TIMEOUT`):
+set that variable in `compose.override.yaml` instead, and delete the shim directory, the
+`LD_PRELOAD` lines and the shim tasks and handlers in the playbook.
 
 ## Deploy
 ```bash
