@@ -23,4 +23,12 @@ vms = {
     disk_gb = 100 # 60 GB filled up during the first feed import
     tags    = ["security"]
   }
+  proxy = {
+    vmid    = 210
+    ip      = "10.10.0.105/24" # target of the wildcard DNS record *.<internal domain>
+    cores   = 1
+    memory  = 1024
+    disk_gb = 10
+    tags    = ["edge"]
+  }
 }

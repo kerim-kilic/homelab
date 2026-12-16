@@ -1,0 +1,55 @@
+# {{ ansible_managed }}
+# Traefik routes (file provider, reloaded on change). One router + service per entry in
+# traefik_routes, plus the dashboard. Every router sits on the HTTPS entry point, so it gets the
+# wildcard certificate from traefik.yml, and behind the same IP allow list.
+#
+# Variables (set in the private inventory):
+#   traefik_domain          internal domain: a route answers at <name>.<domain>
+#   traefik_allowed_cidrs   client networks allowed in, e.g. the LAN
+#   traefik_routes          list of backends:
+#     - name: greenbone                    host name and router/service name
+#       url: https://<ip>:443              where the backend listens
+#       insecure_tls: true                 optional: backend has a self-signed certificate
+
+http:
+  middlewares:
+    allowed-clients:
+      ipAllowList:
+        sourceRange:
+{% for cidr in traefik_allowed_cidrs %}
+          - "{{ cidr }}"
+{% endfor %}
+
+  # For backends with a self-signed certificate (Greenbone, Proxmox): Traefik still encrypts the
+  # connection to them, but does not check whose certificate it is. Acceptable on the LAN; the
+  # stricter option is to trust each backend's own CA instead.
+  serversTransports:
+    self-signed:
+      insecureSkipVerify: true
+
+  routers:
+    dashboard:
+      rule: "Host(`traefik.{{ traefik_domain }}`)"
+      entryPoints: [websecure]
+      service: api@internal
+      middlewares: [allowed-clients]
+{% for route in traefik_routes %}
+    {{ route.name }}:
+      rule: "Host(`{{ route.name }}.{{ traefik_domain }}`)"
+      entryPoints: [websecure]
+      service: {{ route.name }}
+      middlewares: [allowed-clients]
+{% endfor %}
+{% if traefik_routes | length > 0 %}
+
+  services:
+{% for route in traefik_routes %}
+    {{ route.name }}:
+      loadBalancer:
+        servers:
+          - url: "{{ route.url }}"
+{% if route.insecure_tls | default(false) %}
+        serversTransport: self-signed
+{% endif %}
+{% endfor %}
+{% endif %}

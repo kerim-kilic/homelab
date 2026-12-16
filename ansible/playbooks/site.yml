@@ -9,3 +9,6 @@
 
 - name: Deploy Greenbone
   ansible.builtin.import_playbook: greenbone.yml
+
+- name: Deploy Traefik
+  ansible.builtin.import_playbook: traefik.yml
