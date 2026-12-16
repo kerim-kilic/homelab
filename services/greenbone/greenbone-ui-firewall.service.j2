@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# Lets only the reverse proxy ({{ greenbone_ui_proxy_ip }}) reach Greenbone's web UI on the LAN
+# address ({{ greenbone_ui_listen_ip }}:443). The rule sits in Docker's DOCKER-USER chain:
+# published ports bypass the host's normal INPUT rules. It matches the original destination
+# (conntrack), because Docker has already rewritten it to the container's address there.
+# 127.0.0.1:443 (the SSH tunnel) is not affected.
+[Unit]
+Description=Allow Greenbone's web UI on the LAN only from the reverse proxy
+After=docker.service
+# Restarted with Docker, so the rule is back whenever Docker rebuilds its chains.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The rule lives in its own chain, emptied on every start, so changed addresses never leave an
+# old rule behind. DOCKER-USER only gets one jump to it.
+Environment="RULE=-p tcp -m conntrack --ctstate NEW --ctorigdst {{ greenbone_ui_listen_ip }} --ctorigdstport 443 ! -s {{ greenbone_ui_proxy_ip }} -j DROP"
+ExecStart=/bin/sh -c 'iptables -N GREENBONE-UI 2>/dev/null; iptables -F GREENBONE-UI && iptables -A GREENBONE-UI $RULE && { iptables -C DOCKER-USER -j GREENBONE-UI 2>/dev/null || iptables -I DOCKER-USER -j GREENBONE-UI; }'
+ExecStop=/bin/sh -c 'iptables -F GREENBONE-UI 2>/dev/null || true'
+
+[Install]
+WantedBy=docker.service

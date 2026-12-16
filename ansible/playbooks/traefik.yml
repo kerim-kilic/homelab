@@ -1,0 +1,85 @@
+---
+# Traefik reverse proxy: HTTPS with a Let's Encrypt wildcard certificate for the homelab's web UIs.
+# The certificate comes through Cloudflare's DNS API, so nothing has to be reachable from the internet.
+# See services/traefik/README.md.
+- name: Deploy Traefik
+  hosts: proxy
+  become: true
+  vars:
+    service: traefik
+    traefik_dir: "{{ services_dir }}/{{ service }}"
+    traefik_src: "{{ playbook_dir }}/../../services/{{ service }}"
+  tasks:
+    - name: Require the Traefik settings
+      ansible.builtin.assert:
+        that:
+          - traefik_domain is defined and traefik_domain | length > 0
+          - traefik_acme_email is defined and '@' in traefik_acme_email
+          - traefik_allowed_cidrs is defined and traefik_allowed_cidrs | length > 0
+          - traefik_routes is defined
+          - traefik_cloudflare_dns_token is defined and traefik_cloudflare_dns_token | length > 0
+        fail_msg: >-
+          Set traefik_domain, traefik_acme_email, traefik_allowed_cidrs and traefik_routes in the inventory,
+          and traefik_cloudflare_dns_token (Cloudflare API token, Zone:DNS:Edit on that zone only) in a
+          vault file.
+        quiet: true
+
+    - name: Create the service directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ traefik_dir }}", mode: "0755" }
+        - { path: "{{ traefik_dir }}/dynamic", mode: "0755" }
+        # acme.json holds the certificate's private key.
+        - { path: "{{ traefik_dir }}/acme", mode: "0700" }
+
+    - name: Copy the compose file
+      ansible.builtin.copy:
+        src: "{{ traefik_src }}/docker-compose.yml"
+        dest: "{{ traefik_dir }}/docker-compose.yml"
+        mode: "0644"
+
+    # Read once at startup, so a change needs a restart.
+    - name: Render the static config
+      ansible.builtin.template:
+        src: "{{ traefik_src }}/traefik.yml.j2"
+        dest: "{{ traefik_dir }}/traefik.yml"
+        mode: "0644"
+      notify: Restart Traefik
+
+    # Traefik watches this directory and reloads the routes by itself.
+    - name: Render the routes
+      ansible.builtin.template:
+        src: "{{ traefik_src }}/dynamic/routes.yml.j2"
+        dest: "{{ traefik_dir }}/dynamic/routes.yml"
+        mode: "0644"
+
+    # Compose notices a changed .env and recreates the container on the next "up".
+    - name: Write the Cloudflare token
+      ansible.builtin.copy:
+        content: "CF_DNS_API_TOKEN={{ traefik_cloudflare_dns_token }}\n"
+        dest: "{{ traefik_dir }}/.env"
+        mode: "0600"
+      no_log: true
+
+    - name: Pull the image and start Traefik
+      community.docker.docker_compose_v2:
+        project_src: "{{ traefik_dir }}"
+        state: present
+        pull: always
+
+    - name: Remove replaced images
+      ansible.builtin.command:
+        argv: [docker, image, prune, -f]
+      register: traefik_prune
+      changed_when: "'Total reclaimed space: 0B' not in traefik_prune.stdout"
+
+  handlers:
+    - name: Restart Traefik
+      community.docker.docker_compose_v2:
+        project_src: "{{ traefik_dir }}"
+        services:
+          - traefik
+        state: restarted

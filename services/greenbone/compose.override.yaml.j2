@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+# Local changes on top of Greenbone's official compose.yaml, which the playbook downloads
+# fresh on every run. `docker compose` merges this file in by itself (the weekly cron too).
+services:
+  # Loads the OSP timeout shim into gvmd: gvm-libs gives up on the scanner after 32 s, too
+  # short for the VT sync. See osp-timeout-shim/osp_timeout_shim.c. The playbook compiles the
+  # .so before starting the stack; without it, gvmd would not start.
+  gvmd:
+    environment:
+      LD_PRELOAD: /usr/local/lib/osp_timeout_shim.so
+      OSP_TIMEOUT_SHIM_SECONDS: "600"
+    volumes:
+      - ./osp-timeout-shim/osp_timeout_shim.so:/usr/local/lib/osp_timeout_shim.so:ro
+{% if greenbone_ui_proxy_ip is defined %}
+
+  # Also publish the web UI on the LAN address, for the reverse proxy. These ports are added to
+  # the official file's 127.0.0.1:443, so the SSH tunnel keeps working. A firewall rule
+  # (greenbone-ui-firewall.service) lets only {{ greenbone_ui_proxy_ip }} reach this address.
+  nginx:
+    ports:
+      - "{{ greenbone_ui_listen_ip }}:443:443"
+{% endif %}

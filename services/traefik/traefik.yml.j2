@@ -1,0 +1,64 @@
+# {{ ansible_managed }}
+# Traefik static config. Routes live in dynamic/routes.yml (file provider).
+#
+# Variables (set in the private inventory):
+#   traefik_domain           internal domain; the certificate covers it and *.<domain>
+#   traefik_acme_email       Let's Encrypt account e-mail
+#   traefik_acme_ca_server   optional; Let's Encrypt's staging URL for a first test run
+
+# aliasHeadersStrategy: drop headers whose names only alias another (X_Auth_User for X-Auth-User).
+# Backends such as nginx (in front of Greenbone's UI) read them as the real header, so a client
+# could spoof headers Traefik sets. Default is "keep".
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      aliasHeadersStrategy: delete
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+  websecure:
+    address: ":443"
+    http:
+      aliasHeadersStrategy: delete
+      # One wildcard certificate for every route instead of one per name: a single DNS challenge,
+      # and the service names don't show up in the public Certificate Transparency logs.
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: "{{ traefik_domain }}"
+            sans:
+              - "*.{{ traefik_domain }}"
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "{{ traefik_acme_email }}"
+      storage: /acme/acme.json
+      caServer: "{{ traefik_acme_ca_server | default('https://acme-v02.api.letsencrypt.org/directory') }}"
+      # DNS challenge: Traefik proves control of the domain with a TXT record through the Cloudflare
+      # API (CF_DNS_API_TOKEN in .env). Nothing has to be reachable from the internet.
+      dnsChallenge:
+        provider: cloudflare
+        resolvers:
+          - "1.1.1.1:53"
+          - "1.0.0.1:53"
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# The dashboard is only reachable through its own route in dynamic/routes.yml, behind the same
+# IP allow list as everything else (no insecure mode on a separate port).
+api:
+  dashboard: true
+
+log:
+  level: INFO
+accessLog: {}
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

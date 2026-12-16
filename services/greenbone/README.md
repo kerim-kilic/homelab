@@ -6,7 +6,7 @@
 | **Runs on** | VM `greenbone` (VMID 200), 4 vCPU / 8 GB / 100 GB, Debian 13 cloud image |
 | **Provisioned by** | `terraform/terraform.tfvars` → `vms.greenbone` |
 | **Configured by** | `ansible/playbooks/greenbone.yml` |
-| **Exposed via** | Nothing: web UI bound to `127.0.0.1` on the VM, reached through an SSH tunnel |
+| **Exposed via** | The [Traefik reverse proxy](../traefik/README.md) at `greenbone.<internal domain>`, the only client allowed to reach the UI; an SSH tunnel as fallback |
 | **Secrets** | `greenbone_admin_password`, from an ansible-vault file outside this repo |
 
 ## Why
@@ -29,13 +29,18 @@ containers) and scans with raw sockets. The full comparison with other scanners 
   import briefly needs about 25 GB more, because gvmd builds the new SCAP data next to the old copy
   before swapping them; during one import the disk peaked at 82 of 99 GB. At 60 GB the disk filled
   up, Postgres stopped, and the web UI only said "GMP error during authentication".
+- **After a reboot or a Docker restart, about half the containers stay "Exited".** Those are the
+  feed data containers (`scap-data`, `vulnerability-tests`, …) and `gsa`: they copy their data into
+  volumes and then only idle, and the official file gives them no restart policy. The services
+  that matter (gvmd, ospd-openvas, Postgres, nginx, …) come back by themselves, so the UI and scans
+  work. The next `docker compose up -d`, at the latest the weekly cron, starts the rest again.
 
 ## Workaround: gvmd's 32-second scanner timeout
 **Symptoms.** The feed status page shows "Update in progress…" for days, and the gvmd log repeats
 `update_nvt_cache_osp: failed to get VTs` about every 45 seconds, while ospd-openvas logs
 `Error sending data to the client. [Errno 32] Broken pipe`. Meanwhile ospd-openvas grows until the
-kernel kills it for lack of memory, every few hours, and Postgres runs at full CPU. Scans keep running, but with old
-vulnerability tests.
+kernel kills it for lack of memory, every few hours, and Postgres runs at full CPU. Scans keep
+running, but with old vulnerability tests.
 
 **Cause.** gvm-libs 23.16 (in the gvmd 26.44+ images) hard-codes a 32-second timeout on gvmd's
 connection to the scanner. Sending the full list of ~196,000 vulnerability tests takes minutes, so
@@ -46,9 +51,9 @@ of writing, no fix released).
 **Fix.** A small library, [`osp-timeout-shim/osp_timeout_shim.c`](osp-timeout-shim/osp_timeout_shim.c),
 is loaded into gvmd with `LD_PRELOAD` and calls gvm-libs' own `osp_set_connection_timeout()` at
 startup. That function exists, but gvmd never calls it. No Greenbone file is changed:
-- [`compose.override.yaml`](compose.override.yaml) mounts the library into gvmd and sets the
-  timeout (`OSP_TIMEOUT_SHIM_SECONDS`, 600 s). `docker compose` merges it in by itself, so the
-  weekly cron keeps it too.
+- The compose override, [`compose.override.yaml.j2`](compose.override.yaml.j2), mounts the library
+  into gvmd and sets the timeout (`OSP_TIMEOUT_SHIM_SECONDS`, 600 s). `docker compose` merges it in
+  by itself, so the weekly cron keeps it too.
 - The playbook compiles the library on the VM in a throwaway `gcc` container, only when the source
   changes, then removes the compiler image again.
 
@@ -59,7 +64,7 @@ docker compose logs gvmd | grep -c "failed to get VTs" # should stop growing
 ```
 
 **Remove it** once gvmd makes the timeout configurable (proposed: `GVMD_OSP_CONNECTION_TIMEOUT`):
-set that variable in `compose.override.yaml` instead, and delete the shim directory, the
+set that variable in `compose.override.yaml.j2` instead, and delete the shim directory, the
 `LD_PRELOAD` lines and the shim tasks and handlers in the playbook.
 
 ## Deploy
@@ -70,12 +75,30 @@ cd ../ansible && ansible-playbook playbooks/greenbone.yml --ask-vault-pass
 The first feed load takes from several minutes to a few hours. Scans started before it finishes
 miss checks.
 
-## Using it
+## Reaching the web UI
+**Through the reverse proxy:** open `https://greenbone.<internal domain>` and log in as `admin`.
+[Traefik](../traefik/README.md) holds the trusted certificate and talks to Greenbone's own nginx,
+which keeps its self-signed one.
+
+For that, nginx also publishes the UI on the VM's LAN address, but only when the inventory sets
+`greenbone_ui_proxy_ip`. A firewall rule then lets only the proxy connect:
+[`greenbone-ui-firewall.service.j2`](greenbone-ui-firewall.service.j2) puts it in Docker's
+`DOCKER-USER` chain, because ports published by Docker bypass the host's normal input rules. The
+rule matches the original destination address (Docker has already rewritten it to the container's
+by then), sits in its own chain that is emptied on every start, and is restarted with Docker, so it
+survives reboots and Docker restarts. To check it:
+```bash
+sudo iptables -S GREENBONE-UI   # one DROP rule: <lan-ip>:443 unless from <proxy-ip>
+```
+
+**Through an SSH tunnel**, the fallback when the proxy is down (nginx still listens on
+`127.0.0.1:443`):
 ```bash
 ssh -L 8443:127.0.0.1:443 debian@<greenbone-ip>
 ```
-Then open <https://localhost:8443> and log in as `admin`. The certificate is self-signed.
+Then open <https://localhost:8443>. The certificate is self-signed.
 
+## Using it
 Start with an unauthenticated scan of the LAN with the default **Full and fast** scan config, on a
 weekend: a full scan uses all 4 cores and can slow down other guests on the same host.
 
