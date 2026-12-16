@@ -8,7 +8,8 @@ One Proxmox VE host. Every guest on it is declared in `terraform/terraform.tfvar
 | `vms` | `terraform/modules/vm` | Debian 13 cloud image, configured with cloud-init | Heavy services, or ones that need raw sockets |
 | `containers` | `terraform/modules/lxc` | Debian 12 LXC template | Light services (none deployed yet) |
 
-Running today: one VM, `greenbone` ([write-up](../services/greenbone/README.md)).
+Running today: two VMs, `greenbone` ([write-up](../services/greenbone/README.md)) and `proxy`, the
+Traefik reverse proxy in front of the web UIs ([write-up](../services/traefik/README.md)).
 
 ## Provisioning flow
 
@@ -18,7 +19,7 @@ sequenceDiagram
     participant TF as Terraform
     participant PVE as Proxmox API
     participant AN as Ansible
-    participant VM as VM (greenbone)
+    participant VM as VM (e.g. greenbone)
 
     Me->>TF: terraform apply
     TF->>PVE: download the Debian 13 cloud image (once)
@@ -26,8 +27,8 @@ sequenceDiagram
     PVE-->>VM: boot, cloud-init sets IP, user and key
     Me->>AN: ansible-playbook site.yml
     AN->>VM: baseline: packages, security updates, no SSH passwords, Docker
-    AN->>VM: download Greenbone's compose file, docker compose up
-    AN->>VM: set the admin password, install the weekly update cron job
+    AN->>VM: the service's playbook, e.g. Greenbone's compose file, docker compose up
+    AN->>VM: e.g. set the admin password, install the weekly update cron job
 ```
 
 Terraform only builds the guest; Ansible makes it useful. Both can be re-run at any time and only
@@ -37,23 +38,35 @@ change what differs.
 
 ```mermaid
 flowchart LR
-    laptop["Laptop"]
+    laptop["Laptop (browser)"]
+    cf["Cloudflare<br/>DNS *.int-domain → .105<br/>DNS API for the certificate"]
     subgraph lan["LAN 10.10.0.0/24"]
         gw["Gateway .1"]
-        pve["Proxmox host"]
-        gb["greenbone .100<br/>web UI on 127.0.0.1 only"]
+        pve["Proxmox host<br/>web UI :8006"]
+        proxy["proxy .105<br/>Traefik :443<br/>IP allow list: the LAN"]
+        gb["greenbone .110<br/>UI :443 only for the proxy"]
         devices["Other LAN devices"]
     end
+    laptop -- "https://greenbone.int-domain" --> proxy
+    laptop -. "resolves" .-> cf
+    proxy -. "DNS challenge" .-> cf
+    proxy -- "HTTPS" --> gb & pve
+    laptop -. "SSH tunnel (fallback)" .-> gb
     gw --- pve
-    pve --- gb
-    laptop -. "SSH tunnel to the web UI" .-> gb
     gb -- "vulnerability scans" --> devices
 ```
 
 - Guests sit on the LAN bridge `vmbr0`. The VM module can add a second NIC on another bridge
   (`extra_nics`), for example to scan an isolated network; that is not in use yet.
-- No web UI listens on the LAN. Greenbone's binds to `127.0.0.1` on the VM and is reached through
-  an SSH tunnel, so an SSH key is needed to see it.
+- **Web UIs are reached through the reverse proxy** at `https://<name>.<internal domain>`. One
+  public DNS record, `*.<internal domain>`, points at the proxy's LAN address ("DNS only"); Traefik
+  holds a Let's Encrypt wildcard certificate, obtained through Cloudflare's DNS API, so no port is
+  open to the internet. Every route sits behind an IP allow list for the LAN.
+  Details: [Traefik write-up](../services/traefik/README.md).
+- **Greenbone's UI** also listens on its VM's LAN address, but a firewall rule in Docker's
+  `DOCKER-USER` chain drops every connection that doesn't come from the proxy. Its `127.0.0.1`
+  binding stays for an SSH tunnel, the fallback when the proxy is down.
+  Details: [Greenbone write-up](../services/greenbone/README.md#reaching-the-web-ui).
 
 > Addresses in this repo are illustrative; the real ones live in git-ignored files.
 
@@ -67,3 +80,5 @@ Nothing secret is in this repo:
 | Real addresses, node name | `terraform/terraform.tfvars` and `ansible/inventory/hosts.yml`, both git-ignored |
 | Terraform state | `terraform/terraform.tfstate`, git-ignored (it contains secrets) |
 | Service passwords | ansible-vault files outside this repo |
+| Cloudflare API token (Traefik's DNS challenge; may only edit DNS records of one zone) | ansible-vault file outside this repo; on the proxy VM in Traefik's `.env` (mode 0600) |
+| Let's Encrypt certificate and key | `acme/acme.json` on the proxy VM (directory mode 0700), not in any repo |
