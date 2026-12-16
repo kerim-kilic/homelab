@@ -1,7 +1,7 @@
 ---
 # Greenbone Community Edition (OpenVAS) on a VM, using Greenbone's official compose file.
-# The web UI stays bound to 127.0.0.1 on the VM; reach it through an SSH tunnel
-# (see services/greenbone/README.md).
+# The web UI is bound to 127.0.0.1 on the VM, reached through an SSH tunnel, and, with
+# greenbone_ui_proxy_ip set, also through the reverse proxy (see services/greenbone/README.md).
 - name: Deploy Greenbone
   hosts: greenbone
   become: true
@@ -9,6 +9,9 @@
     service: greenbone
     greenbone_dir: "{{ services_dir }}/{{ service }}"
     greenbone_compose_url: https://greenbone.github.io/docs/latest/_static/compose.yaml
+    # Optional, set in the inventory: greenbone_ui_proxy_ip, the reverse proxy's address. Then the
+    # web UI is also published on the VM's LAN address, reachable only from that proxy.
+    greenbone_ui_listen_ip: "{{ ansible_facts['default_ipv4']['address'] }}"
   tasks:
     - name: Require an admin password
       ansible.builtin.assert:
@@ -32,11 +35,28 @@
         force: true
 
     # Our own changes to the official file; `docker compose` merges it in by itself.
-    - name: Copy the compose override
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../services/{{ service }}/compose.override.yaml"
+    - name: Render the compose override
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../services/{{ service }}/compose.override.yaml.j2"
         dest: "{{ greenbone_dir }}/compose.override.yaml"
         mode: "0644"
+
+    # Before the stack starts, so the UI is never on the LAN without the rule in place.
+    - name: Install the web UI firewall rule
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../services/{{ service }}/greenbone-ui-firewall.service.j2"
+        dest: /etc/systemd/system/greenbone-ui-firewall.service
+        mode: "0644"
+      when: greenbone_ui_proxy_ip is defined
+      notify: Restart the web UI firewall rule
+
+    - name: Enable the web UI firewall rule
+      ansible.builtin.systemd_service:
+        name: greenbone-ui-firewall.service
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: greenbone_ui_proxy_ip is defined
 
     # Workaround for gvmd's 32 s scanner timeout (see the .c file). Compiled on the VM in a
     # throwaway container, so the VM needs no compiler. gcc:14 is Debian 12 (glibc 2.36);
@@ -144,6 +164,13 @@
           >> /var/log/greenbone-update.log 2>&1
 
   handlers:
+    # Re-applies the rule with the new addresses; the start empties the chain first.
+    - name: Restart the web UI firewall rule
+      ansible.builtin.systemd_service:
+        name: greenbone-ui-firewall.service
+        state: restarted
+        daemon_reload: true
+
     # gcc:14 is ~2.2 GB and only needed for the compile; pulled again on the next rebuild.
     - name: Remove the compiler image
       ansible.builtin.command:
