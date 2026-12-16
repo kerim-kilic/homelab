@@ -31,11 +31,75 @@
         mode: "0644"
         force: true
 
+    # Our own changes to the official file; `docker compose` merges it in by itself.
+    - name: Copy the compose override
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../services/{{ service }}/compose.override.yaml"
+        dest: "{{ greenbone_dir }}/compose.override.yaml"
+        mode: "0644"
+
+    # Workaround for gvmd's 32 s scanner timeout (see the .c file). Compiled on the VM in a
+    # throwaway container, so the VM needs no compiler. gcc:14 is Debian 12 (glibc 2.36);
+    # the result also runs on newer glibc, such as the gvmd image's Debian 13.
+    - name: Create the OSP timeout shim directory
+      ansible.builtin.file:
+        path: "{{ greenbone_dir }}/osp-timeout-shim"
+        state: directory
+        mode: "0755"
+
+    - name: Copy the OSP timeout shim source
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../services/{{ service }}/osp-timeout-shim/osp_timeout_shim.c"
+        dest: "{{ greenbone_dir }}/osp-timeout-shim/osp_timeout_shim.c"
+        mode: "0644"
+      register: greenbone_shim_src
+
+    - name: Check for a compiled OSP timeout shim
+      ansible.builtin.stat:
+        path: "{{ greenbone_dir }}/osp-timeout-shim/osp_timeout_shim.so"
+      register: greenbone_shim_so
+
+    # Must run before the stack starts: if the .so is missing, Docker creates an empty
+    # directory in its place and gvmd fails to start.
+    - name: Compile the OSP timeout shim
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - -v
+          - "{{ greenbone_dir }}/osp-timeout-shim:/src"
+          - -w
+          - /src
+          - docker.io/library/gcc:14
+          - gcc
+          - -shared
+          - -fPIC
+          - -O2
+          - -Wall
+          - -Wextra
+          - -o
+          - osp_timeout_shim.so
+          - osp_timeout_shim.c
+      when: greenbone_shim_src is changed or not greenbone_shim_so.stat.exists
+      changed_when: true
+      notify:
+        - Remove the compiler image
+        - Restart gvmd
+
     - name: Pull images and start Greenbone
       community.docker.docker_compose_v2:
         project_src: "{{ greenbone_dir }}"
         state: present
         pull: always
+
+    # The pull leaves the replaced images behind, as the weekly cron would without its prune.
+    # The disk is tight during a SCAP import (82 of 99 GB on 2026-12-16).
+    - name: Remove replaced images
+      ansible.builtin.command:
+        argv: [docker, image, prune, -f]
+      register: greenbone_prune
+      changed_when: "'Total reclaimed space: 0B' not in greenbone_prune.stdout"
 
     # gvmd is slow to come up on first start. Re-running sets the same password again,
     # so this task is reported as unchanged.
@@ -78,3 +142,19 @@
           { date -u; cd {{ greenbone_dir }} && docker compose pull -q
           && docker compose up -d --remove-orphans && docker image prune -f; }
           >> /var/log/greenbone-update.log 2>&1
+
+  handlers:
+    # gcc:14 is ~2.2 GB and only needed for the compile; pulled again on the next rebuild.
+    - name: Remove the compiler image
+      ansible.builtin.command:
+        argv: [docker, image, rm, docker.io/library/gcc:14]
+      changed_when: true
+
+    # A rebuilt shim only takes effect when gvmd starts again ("up" alone does not restart
+    # it, since its config is unchanged). On the first deploy this restart is redundant.
+    - name: Restart gvmd
+      community.docker.docker_compose_v2:
+        project_src: "{{ greenbone_dir }}"
+        services:
+          - gvmd
+        state: restarted
