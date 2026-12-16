@@ -16,16 +16,16 @@ concurrency:
 
 jobs:
   terraform:
-    uses: kerim-kilic/ci-workflows/.github/workflows/terraform.yml@d94e44df076d1fb1b2bce5faf6972a41c6a2c872 # v1.3.0
+    uses: kerim-kilic/ci-workflows/.github/workflows/terraform.yml@9c91d64658ae56ea68ef877345ebbf8c9777e9e0 # v1.3.1
     with:
       # Also lint modules/vm and modules/lxc. Validating the root module already covers them.
       tflint-recursive: true
 
   ansible:
-    uses: kerim-kilic/ci-workflows/.github/workflows/ansible.yml@d94e44df076d1fb1b2bce5faf6972a41c6a2c872 # v1.3.0
+    uses: kerim-kilic/ci-workflows/.github/workflows/ansible.yml@9c91d64658ae56ea68ef877345ebbf8c9777e9e0 # v1.3.1
 
   repo:
-    uses: kerim-kilic/ci-workflows/.github/workflows/repo-checks.yml@d94e44df076d1fb1b2bce5faf6972a41c6a2c872 # v1.3.0
+    uses: kerim-kilic/ci-workflows/.github/workflows/repo-checks.yml@9c91d64658ae56ea68ef877345ebbf8c9777e9e0 # v1.3.1
 
   secrets:
-    uses: kerim-kilic/ci-workflows/.github/workflows/secrets.yml@d94e44df076d1fb1b2bce5faf6972a41c6a2c872 # v1.3.0
+    uses: kerim-kilic/ci-workflows/.github/workflows/secrets.yml@9c91d64658ae56ea68ef877345ebbf8c9777e9e0 # v1.3.1
